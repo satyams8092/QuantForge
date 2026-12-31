@@ -1,0 +1,8 @@
+# Side quantity price-in-paise (0 for market)
+S 10 10010
+S 20 10015
+B 15 10015
+B 6 10000
+S 3 0
+C 4
+B 25 0

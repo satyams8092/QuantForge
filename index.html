@@ -1,0 +1,86 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuantForge · Exchange</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1200px;padding:4vw;background:#0a1019;color:#edf4ff;font:15px system-ui}
+header,section,.row{display:flex;align-items:center;gap:12px;justify-content:space-between}header{padding-bottom:24px;border-bottom:1px solid #273345;font-size:22px}
+small,label,h3{color:#9babbe;font:12px system-ui;letter-spacing:1px;text-transform:uppercase}
+h1{font-size:32px;margin:24px 0}h3{margin:0 0 18px}main{display:grid;grid-template-columns:1.65fr 1fr;gap:16px}
+article{background:#101a28;border:1px solid #253347;border-radius:14px;padding:22px;min-width:0}
+button,select,input{font:inherit;background:#19273a;color:inherit;border:1px solid #34445b;border-radius:7px;padding:10px;min-width:0}
+button{cursor:pointer}button:hover{filter:brightness(1.3)}input,select,label{display:block;width:100%;margin:9px 0}
+.up,b{color:#50dfbd}.down{color:#ff8294}.primary{background:#50dfbd;color:#052d27;font-weight:bold}
+form button{flex:1}svg{width:100%;background:repeating-linear-gradient(#233146 0 1px,transparent 1px 25%);margin:16px 0}
+.row{font:14px monospace;padding:6px 4px}#status{color:#bbcbdd;line-height:1.6}
+@media(max-width:720px){main{grid-template-columns:1fr}header small{display:none}section{flex-wrap:wrap}}
+</style>
+<header><strong><b>◈</b> QuantForge</strong><small>Exchange simulator / 01</small><button onclick="location.reload()">Reset session</button></header>
+<section><h1>QF–01 <small> Synthetic · INR</small></h1><div><button id="step">Step</button> <button class="primary" id="play">▶ Run market</button></div></section>
+<main>
+<article><h3>Last trade · Last 120 executions</h3><strong style="font:32px monospace" id="price"></strong>
+<svg viewBox="0 0 600 220"><polyline id="chart" fill="none" stroke="#50dfbd" stroke-width="3"/></svg>
+<section id="range"></section></article>
+<article><h3>Place simulated order</h3>
+<form id="ticket">
+<label>Order type<select id="kind"><option>Limit</option><option>Market</option></select></label>
+<label>Price (₹)<input id="limit" type="number" required step=".01" min=".01" max="100000"></label>
+<label>Quantity<input id="qty" required type="number" min="1" max="100000" value="10"></label>
+<section><button class="primary" value="B">Buy</button><button class="down" value="S">Sell</button></section>
+</form><div id="status" role="status">Ready for orders</div></article>
+<article><h3>Order book · Top 8 levels</h3>
+<section><small>Bid qty</small><small>Bid</small><small>Ask</small><small>Ask qty</small></section>
+<div id="depth"></div></article>
+<article><h3>Your resting orders</h3><div id="openOrders"></div><hr style="border:1px solid #243248">
+<h3>Recent trades · Qty / Price</h3><div id="trades"></div></article>
+</main>
+<script src="book.js"></script>
+<script>
+const el=id=>document.getElementById(id), book=new Book()
+let seed=81,mid=10000,timer
+function random(n){return Math.floor((seed=seed*16807%2147483647)*n/2147483647)}
+const cash=p=>'₹'+(p/100).toFixed(2)
+function tick(){
+  mid=Math.max(100,mid+random(11)-5)
+  for(const o of [...book.orders]) if(!o.mine && (Math.abs(o.p-mid)>18 || random(9)===0)) book.cancel(o.id)
+  for(let i=1;i<=9;i++){
+    book.submit(true,5+random(40),mid-i)
+    book.submit(false,5+random(40),mid+i)
+  }
+  book.submit(!!random(2),1+random(45),0)
+}
+function levels(side){
+  const map=new Map()
+  for(const o of book.side(side)) map.set(o.p,(map.get(o.p)||0)+o.q)
+  return [...map].slice(0,8)
+}
+function render(){
+  const ps=book.tape.map(f=>f.p).reverse(),lo=Math.min(...ps),hi=Math.max(...ps)
+  el('price').textContent=cash(ps.at(-1))
+  el('chart').setAttribute('points',ps.map((p,i)=>[600*i/(ps.length-1),210-200*(p-lo)/(hi-lo||1)].join(',')).join(' '))
+  el('range').innerHTML='<small>Low '+cash(lo)+'</small><small>High '+cash(hi)+'</small>'
+  const bids=levels(true),asks=levels(false)
+  el('depth').innerHTML=Array.from({length:8},(_,i)=>{
+    const [bp,bq]=bids[i]||[],[ap,aq]=asks[i]||[]
+    return '<div class="row"><span>'+(bq||'–')+'</span><b>'+(bp?cash(bp):'–')+'</b><span class="down">'+(ap?cash(ap):'–')+'</span><span>'+(aq||'–')+'</span></div>'
+  }).join('')
+  el('trades').innerHTML=book.tape.slice(0,6).map(f=>'<div class="row '+(f.buy?'up">BUY':'down">SELL')+'<span>'+f.q+'</span>'+cash(f.p)+'</div>').join('')
+  el('openOrders').innerHTML=book.orders.filter(o=>o.mine).map(o=>'<div class="row">'+(o.buy?'Buy ':'Sell ')+o.q+' @ '+cash(o.p)+'<button onclick="cancelOrder('+o.id+')">Cancel</button></div>').join('')||'No open orders'
+}
+function cancelOrder(id){book.cancel(id);el('status').textContent='Cancelled #'+id;render()}
+el('kind').onchange=()=>el('limit').disabled=el('kind').value==='Market'
+el('ticket').onsubmit=e=>{
+  e.preventDefault()
+  const q=Number(el('qty').value)
+  const r=book.submit(e.submitter.value==='B',q,el('limit').disabled?0:Math.round(Number(el('limit').value)*100),true)
+  el('status').textContent='#'+r.id+' at entry · '+(q-r.rest-r.expired)+' filled · '+r.rest+' open · '+r.expired+' expired'
+  render()
+}
+el('step').onclick=()=>{tick();render()}
+el('play').onclick=()=>{
+  if(timer){clearInterval(timer);timer=null}else timer=setInterval(el('step').onclick,500)
+  el('play').textContent=timer?'Ⅱ Pause':'▶ Run market'
+}
+for(let i=0;i<80;i++)tick()
+el('limit').value=(mid/100).toFixed(2)
+render()
+</script>
