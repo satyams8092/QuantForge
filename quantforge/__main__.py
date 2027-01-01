@@ -26,7 +26,7 @@ def report(out, label, results, settings):
             ['#34d7b1','#fac465','#9eb3ff'], results.items()):
         summaries.append(dict(strategy=name, **summary))
         write_csv(out/f'{name}_daily.csv', curve, curve[0].keys())
-        write_csv(out/f'{name}_trades.csv', trades, 'date side units price fee cash'.split())
+        write_csv(out/f'{name}_trades.csv', trades, 'date side units price fee cash expired'.split())
         points = ' '.join(f'{i*960/(len(curve)-1):.2f},{float(245-230*(p["equity"]-low)/(high-low or 1)):.2f}'
                           for i,p in enumerate(curve))
         lines += f'<polyline points="{points}" stroke="{color}" fill="none" stroke-width="2.5"/>'
@@ -36,12 +36,12 @@ def report(out, label, results, settings):
         print(f"{name:12} equity {summary['final_equity']:,.2f}   return {summary['total_return_pct']:+.2f}%   fills {len(trades)}")
         records = ''.join(
             f"<tr><td>{t['date']}</td><td>{t['side']}</td><td>{t['units']}</td>"
-            f"<td>{t['price']:,.4f}</td><td>{t['fee']:,.2f}</td><td>{t['cash']:,.2f}</td></tr>"
+            f"<td>{t['price']:,.4f}</td><td>{t['fee']:,.2f}</td><td>{t['cash']:,.2f}</td><td>{t['expired']}</td></tr>"
             for t in trades)
         last = curve[-1]
         ledgers.append(f"""<details><summary style="color:{color}">{name} · {len(trades)} fills</summary>
         <p>Ending cash {last['cash']:,.2f} · {last['units']} shares worth {last['position']:,.2f}</p>
-        <div><table><tr><th>Date</th><th>Side</th><th>Units</th><th>Price</th><th>Fee</th><th>Cash after</th></tr>
+        <div><table><tr><th>Date</th><th>Side</th><th>Units</th><th>Price</th><th>Fee</th><th>Cash after</th><th>Expired</th></tr>
         {records}</table></div></details>""")
     write_csv(out/'summary.csv', summaries, summaries[0].keys())
     start, end = curve[0]['date'], curve[-1]['date']
@@ -78,6 +78,8 @@ def main():
     parser.add_argument('--fast',type=int,default=5)
     parser.add_argument('--slow',type=int,default=20)
     parser.add_argument('--strategy',choices=['all','hold','sma','reversion'],default='all')
+    parser.add_argument('--execution',choices=['python','cpp'],default='python')
+    parser.add_argument('--depth',type=int,help='Synthetic shares available per open (cpp only)')
     parser.add_argument('--out',type=Path)
     args = parser.parse_args()
     try:
@@ -85,15 +87,17 @@ def main():
         bars = [b for b in bars if (not args.start or b.date>=args.start)
                 and (not args.end or b.date<=args.end)]
         strategies = {'hold':hold,'sma':crossover(args.fast,args.slow),'reversion':reversion()}
-        results = {k:run(bars,s,args.capital,args.fee_bps,args.slip_bps)
+        results = {k:run(bars,s,args.capital,args.fee_bps,args.slip_bps, execution=args.execution, depth=args.depth)
                    for k,s in strategies.items() if args.strategy in ('all',k)}
         label = args.csv.name if args.csv else args.symbol
-        settings = (f'Capital {args.capital} · Fees {args.fee_bps} bps · Slippage {args.slip_bps} bps'
+        settings = (f'Execution {args.execution} · Synthetic depth {args.depth or "unlimited"} · Capital {args.capital} · Fees {args.fee_bps} bps · Slippage {args.slip_bps} bps'
                     f' · SMA {args.fast}/{args.slow} · Reversion 10 sessions / 2%')
         out = args.out or Path('reports')/label/args.strategy
+        if not args.out and args.execution == 'cpp':
+            out = out / ('cpp-' + str(args.depth or 'full'))
         report(out,label,results,settings)
         print((out/'index.html').resolve())
-    except (OSError,ValueError,ArithmeticError,KeyError) as error:
+    except (RuntimeError,OSError,ValueError,ArithmeticError,KeyError) as error:
         parser.error(str(error))
 
 

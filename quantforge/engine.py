@@ -29,7 +29,17 @@ def reversion(window=10, discount=D('0.02')):
     return signal
 
 
-def run(bars, signal, capital=100000, fee_bps=5, slip_bps=2):
+def run(bars, signal, capital=100000, fee_bps=5, slip_bps=2, *, execution='python', depth=None):
+    if execution == 'cpp':
+        from .native import NativeBook
+        with NativeBook(depth) as book:
+            return _simulate(bars, signal, capital, fee_bps, slip_bps, book)
+    if execution != 'python' or depth is not None:
+        raise ValueError('Choose python or cpp execution. Depth requires cpp.')
+    return _simulate(bars, signal, capital, fee_bps, slip_bps, None)
+
+
+def _simulate(bars, signal, capital, fee_bps, slip_bps, book):
     if len(bars) < 2 or any(a.date >= b.date for a,b in zip(bars,bars[1:])):
         raise ValueError('Need at least two strictly ordered bars')
     capital, fee, slip = (D(str(v)) for v in (capital,fee_bps,slip_bps))
@@ -41,27 +51,33 @@ def run(bars, signal, capital=100000, fee_bps=5, slip_bps=2):
     cash = peak = previous = capital
     basis = realized = fees = D(0)
     units = 0
-    target = False
+    target = adding = False
     trades, curve, closes, returns = [], [], [], []
     for bar in bars:
-        if bar.volume and target != bool(units):
+        if bar.volume and (target != bool(units) or (target and adding)):
             price = bar.open * (1 + slip if target else 1 - slip)
             size = int((cash / (price * (1+fee))).to_integral_value(
                 rounding=ROUND_FLOOR)) if target else units
+            requested = size
+            if book and size:
+                size, price = book.execute(target, size, price)
+            adding = target and size < requested
             gross = price * size
             cost = gross * fee
             if size:
                 if target:
-                    units = size
-                    basis = gross + cost
-                    cash -= basis
+                    units += size
+                    basis += gross + cost
+                    cash -= gross + cost
                 else:
                     cash += gross - cost
-                    realized += gross - cost - basis
-                    basis = units = 0
+                    released = basis if units == size else basis * size / units
+                    realized += gross - cost - released
+                    basis -= released
+                    units -= size
                 fees += cost
                 trades.append(dict(date=bar.date, side='BUY' if target else 'SELL',
-                                   units=size, price=price, fee=cost, cash=cash))
+                                   units=size, price=price, fee=cost, cash=cash, expired=requested-size))
         value = units * bar.close
         equity = cash + value
         peak = max(peak, equity)

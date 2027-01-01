@@ -53,6 +53,20 @@ The first run downloads the compact IBM daily series from Alpha Vantage with its
 
 Open reports/IBM/all/index.html for equity curves and trade histories. The same directory contains summary.csv and daily portfolio and execution logs by strategy. Repeat runs overwrite matching files. Use --out to keep separate runs.
 
-Strategies receive a tuple of historical closes and an invested flag. Return True to target a full long position or False for cash. Import run from quantforge.engine to pass a custom signal. Built-ins are hold, sma (fast average above slow), and reversion (buy at least slightly beyond 2% below the 10-session mean, exit at or above the mean). Each strategy starts with separate capital.
+Strategies receive a tuple of historical closes and an invested flag. Return True to target a full long position or False for cash. Import run from quantforge.engine to pass a custom signal. Built-ins are hold, sma (fast average above slow), and reversion (buy more than 2% below the 10-session mean, exit at or above the mean). Each strategy starts with separate capital.
 
-Orders execute at the following open with adverse slippage and proportional fees on both sides. One basis point is 0.01%. Whole shares only. Zero-volume days skip execution. Positions are marked at the close without forced liquidation. This model assumes full fills on positive-volume days, no dividends, no split adjustments, no interest and no taxes. It is independent of the C++ limit order book. Drawdown is reported as a negative percentage from peak equity. Sharpe uses daily sample volatility, zero risk-free rate and 252 sessions per year.
+Orders execute at the following open with adverse slippage and proportional fees on both sides. One basis point is 0.01%. Whole shares only. Zero-volume days skip execution. Positions are marked at the close without forced liquidation. This model assumes full fills on positive-volume days, no dividends, no split adjustments, no interest and no taxes. Python execution is the default. Native matching is optional. Drawdown is reported as a negative percentage from peak equity. Sharpe uses daily sample volatility, zero risk-free rate and 252 sessions per year.
+
+## Native execution from Python
+
+Build the exchange once with the Windows build script above. On Linux or macOS, use a C++20 compiler to produce an executable named exchange in the repository root.
+
+    python -m quantforge --execution cpp
+    python -m quantforge --execution cpp --depth 100
+    python -m unittest discover -s tests -v
+
+The first command writes reports/IBM/all/cpp-full/index.html and CSVs. The second uses a maximum of 100 shares per opening order and writes reports/IBM/all/cpp-100/. For Python callers, pass execution="cpp" and optionally depth=100 to run(). Missing binaries raise an error. Native tests skip when the binary is absent.
+
+Python computes signals, order sizes, fees and portfolio balances. Each strategy runs its own exchange subprocess. At an eligible next open the bridge submits a synthetic opposing limit order at the slippage-adjusted price, then sends the strategy market order. Prices use exact integer ticks scaled per pair. Both sides clear before the scale changes. The bridge checks order IDs, maker price, fill size and expiry against the native replies.
+
+Daily OHLCV contains no historical depth or queues. The single synthetic level is a liquidity assumption. With no cap, fills match the original model. With a cap, the expired column counts unfilled shares on that order. No remainder rests overnight. If the signal persists, the next eligible open gets a fresh order sized from remaining cash or inventory. Partial exits release average cost proportionally. No intraday path or competing order flow is reconstructed.
